@@ -21,9 +21,10 @@ Look around → notice a changed or interactable object → inspect it with F �
 
 ## Short-story sequence
 
-- **Front hall:** find the brass key under the offering table; learn that the door guardian has a warning.
-- **Old bedroom:** find the red thread, examine the covered mirror, and return after learning how to read the names.
-- **Main shrine:** find the family letter, connect the birth date to the youngest child, then perform the final incense ritual.
+- **Front hall:** find the brass key under the offering table; inspect the guardian's note.
+- **Old bedroom:** unlock the side room, find the red thread, then return after reading the family names in the mirror.
+- **Main shrine:** find the family letter, return to the guardian and say the mother's name, then knock three times.
+- **Offering ritual:** tie the three bowls with the red thread; offer eldest, second child, and youngest in that order.
 - **Ending:** the door opens as the rain stops; the paper figures have turned around.
 
 ## Open-source boundary

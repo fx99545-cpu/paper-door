@@ -13,6 +13,7 @@ var yaw := 0.0
 var pitch := 0.0
 var bob_time := 0.0
 var base_camera_y := 1.58
+var step_clock := 0.0
 
 func _ready() -> void:
 	var shape := CapsuleShape3D.new()
@@ -75,8 +76,13 @@ func _physics_process(delta: float) -> void:
 	if input.length() > 0.1 and is_on_floor():
 		bob_time += delta * (11.0 if speed > WALK_SPEED else 8.0)
 		camera.position.y = base_camera_y + sin(bob_time) * 0.025
+		step_clock -= delta
+		if step_clock <= 0.0:
+			game.play_sfx("step")
+			step_clock = 0.54 if speed > WALK_SPEED else 0.72
 	else:
 		camera.position.y = lerpf(camera.position.y, base_camera_y, delta * 6.0)
+		step_clock = minf(step_clock, 0.18)
 	ray.force_raycast_update()
 	game.update_prompt(ray.get_collider() if ray.is_colliding() else null)
 

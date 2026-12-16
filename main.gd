@@ -30,10 +30,19 @@ var inventory_action_button: Button
 var inventory_slots: Array[Button] = []
 var continue_button: Button
 var save_exit_button: Button
+var sound_button: Button
 var about_dialog: AcceptDialog
+var ending_layer: Control
 var pickup_visuals: Dictionary = {}
 var audio_player: AudioStreamPlayer
 var audio_playback: AudioStreamGeneratorPlayback
+var effect_player: AudioStreamPlayer
+var effect_playback: AudioStreamGeneratorPlayback
+var effect_kind := ""
+var effect_clock := 0.0
+var effect_duration := 0.0
+var effect_phase := 0.0
+var flicker_lights: Array[OmniLight3D] = []
 var noise_state := 0.0
 var sound_on := true
 var key_found := false
@@ -41,6 +50,11 @@ var letter_found := false
 var thread_found := false
 var mirror_read := false
 var statue_read := false
+var guardian_called := false
+var guardian_knocks := 0
+var guardian_awake := false
+var ritual_tied := false
+var ritual_step := 0
 var ending := false
 var message_timer := 0.0
 var objective := "调查供桌，找一把能打开厢房的钥匙。"
@@ -62,6 +76,8 @@ func _process(delta: float) -> void:
 		if message_timer <= 0.0 and is_instance_valid(message_label):
 			message_label.text = ""
 	_fill_ambient()
+	_fill_effect()
+	_update_lanterns()
 
 func _build_environment() -> void:
 	var env := Environment.new()
@@ -188,9 +204,9 @@ func _build_menu_layer() -> void:
 	var start := _menu_button("开始新游戏")
 	start.pressed.connect(_start_game)
 	stack.add_child(start)
-	var settings := _menu_button("音效：开 / 关")
-	settings.pressed.connect(_toggle_sound)
-	stack.add_child(settings)
+	sound_button = _menu_button("音效：开")
+	sound_button.pressed.connect(_toggle_sound)
+	stack.add_child(sound_button)
 	save_exit_button = _menu_button("保存并返回标题")
 	save_exit_button.pressed.connect(_save_and_title)
 	stack.add_child(save_exit_button)
@@ -303,6 +319,9 @@ func _menu_button(text: String) -> Button:
 func show_title() -> void:
 	playing = false
 	modal_open = false
+	if is_instance_valid(ending_layer):
+		ending_layer.queue_free()
+		ending_layer = null
 	note_panel.visible = false
 	inventory_panel.visible = false
 	menu_layer.visible = true
@@ -318,7 +337,15 @@ func _start_game() -> void:
 	thread_found = false
 	mirror_read = false
 	statue_read = false
+	guardian_called = false
+	guardian_knocks = 0
+	guardian_awake = false
+	ritual_tied = false
+	ritual_step = 0
 	ending = false
+	if is_instance_valid(ending_layer):
+		ending_layer.queue_free()
+		ending_layer = null
 	objective = "调查供桌，找一把能打开厢房的钥匙。"
 	task_label.text = objective
 	notes.clear()
@@ -365,6 +392,13 @@ func _continue_game() -> void:
 	armed_item_id = save.get_value("story", "armed_item", "")
 	sound_on = save.get_value("settings", "sound_on", true)
 	if is_instance_valid(audio_player): audio_player.volume_db = -19.0 if sound_on else -80.0
+	if is_instance_valid(effect_player): effect_player.volume_db = -7.0 if sound_on else -80.0
+	if is_instance_valid(sound_button): sound_button.text = "音效：开" if sound_on else "音效：关"
+	guardian_called = save.get_value("story", "guardian_called", false)
+	guardian_knocks = save.get_value("story", "guardian_knocks", 0)
+	guardian_awake = save.get_value("story", "guardian_awake", false)
+	ritual_tied = save.get_value("story", "ritual_tied", false)
+	ritual_step = save.get_value("story", "ritual_step", 0)
 	if not is_instance_valid(player):
 		_create_player()
 	player.camera.current = true
@@ -380,6 +414,8 @@ func _continue_game() -> void:
 	hud_layer.visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	_show_message("你从记忆断开的地方醒来。")
+	if ending:
+		_show_ending()
 
 func _save_game() -> void:
 	if not is_instance_valid(player):
@@ -390,6 +426,11 @@ func _save_game() -> void:
 	save.set_value("story", "thread_found", thread_found)
 	save.set_value("story", "mirror_read", mirror_read)
 	save.set_value("story", "statue_read", statue_read)
+	save.set_value("story", "guardian_called", guardian_called)
+	save.set_value("story", "guardian_knocks", guardian_knocks)
+	save.set_value("story", "guardian_awake", guardian_awake)
+	save.set_value("story", "ritual_tied", ritual_tied)
+	save.set_value("story", "ritual_step", ritual_step)
 	save.set_value("story", "ending", ending)
 	save.set_value("story", "room", current_room)
 	save.set_value("story", "objective", objective)
@@ -509,8 +550,9 @@ func _save_and_title() -> void:
 
 func _toggle_sound() -> void:
 	sound_on = not sound_on
-	if is_instance_valid(audio_player):
-		audio_player.volume_db = -80.0 if not sound_on else -19.0
+	if is_instance_valid(audio_player): audio_player.volume_db = -80.0 if not sound_on else -19.0
+	if is_instance_valid(effect_player): effect_player.volume_db = -80.0 if not sound_on else -7.0
+	if is_instance_valid(sound_button): sound_button.text = "音效：开" if sound_on else "音效：关"
 	_save_game()
 
 func _build_audio() -> void:
@@ -523,6 +565,46 @@ func _build_audio() -> void:
 	add_child(audio_player)
 	audio_player.play()
 	audio_playback = audio_player.get_stream_playback() as AudioStreamGeneratorPlayback
+	var fx_stream := AudioStreamGenerator.new()
+	fx_stream.mix_rate = 22050
+	fx_stream.buffer_length = 0.25
+	effect_player = AudioStreamPlayer.new()
+	effect_player.stream = fx_stream
+	effect_player.volume_db = -7.0
+	add_child(effect_player)
+	effect_player.play()
+	effect_playback = effect_player.get_stream_playback() as AudioStreamGeneratorPlayback
+
+func play_sfx(kind: String) -> void:
+	if not sound_on: return
+	effect_kind = kind
+	effect_clock = 0.0
+	effect_duration = 0.32 if kind in ["door", "ritual"] else (0.09 if kind == "step" else 0.18)
+	effect_phase = 0.0
+
+func _fill_effect() -> void:
+	if not is_instance_valid(effect_playback) or not sound_on or effect_kind.is_empty(): return
+	var count := mini(effect_playback.get_frames_available(), 512)
+	for i in range(count):
+		var t := effect_clock
+		if t >= effect_duration:
+			effect_kind = ""
+			break
+		var freq := 520.0
+		var amp := 0.12
+		match effect_kind:
+			"pickup": freq = 880.0; amp = 0.10
+			"paper": freq = 330.0; amp = 0.08
+			"door": freq = lerpf(115.0, 68.0, t / effect_duration); amp = 0.16
+			"knock": freq = 92.0; amp = 0.18
+			"step": freq = 74.0; amp = 0.11
+			"wrong": freq = 155.0; amp = 0.12
+			"ritual": freq = lerpf(240.0, 720.0, t / effect_duration); amp = 0.12
+		var envelope := (1.0 - t / effect_duration) * (0.7 + 0.3 * sin(t * 42.0))
+		var sample := sin(effect_phase) * amp * envelope
+		effect_playback.push_frame(Vector2(sample, sample))
+		effect_phase += TAU * freq / 22050.0
+		effect_clock += 1.0 / 22050.0
 
 func _fill_ambient() -> void:
 	if not is_instance_valid(audio_playback) or not sound_on:
@@ -547,6 +629,7 @@ func _create_player() -> void:
 func _build_room(room_name: String) -> void:
 	current_room = room_name
 	pickup_visuals.clear()
+	flicker_lights.clear()
 	if is_instance_valid(room_root):
 		room_root.free()
 	room_root = Node3D.new()
@@ -615,7 +698,8 @@ func _decorate_shrine() -> void:
 	_box(room_root, "供桌", Vector3(0, 0.82, -0.65), Vector3(3.8, 0.2, 0.9), Color("503321"))
 	for i in range(3):
 		var x := -1.15 + i * 1.15
-		_add_interactable("bowl", "三只供碗", Vector3(x, 1.08, -0.6), Vector3(0.42, 0.32, 0.38), Color("80613d"))
+		var bowl := _add_interactable("bowl", ["左侧供碗", "中央供碗", "右侧供碗"][i], Vector3(x, 1.08, -0.6), Vector3(0.42, 0.32, 0.38), Color("80613d"))
+		bowl.set_meta("bowl_index", i)
 		_add_light(Vector3(x, 1.42, -0.6), Color("e79043"), 0.25, 1.5)
 	_add_interactable("return_hall", "回前厅", Vector3(5.35, 1.15, -3.95), Vector3(1.2, 2.2, 0.28), Color("382219"))
 
@@ -638,10 +722,11 @@ func _box(parent: Node, label: String, pos: Vector3, size: Vector3, tint: Color,
 		body.add_child(cs)
 	return body
 
-func _add_interactable(id: String, label: String, pos: Vector3, size: Vector3, tint: Color) -> void:
+func _add_interactable(id: String, label: String, pos: Vector3, size: Vector3, tint: Color) -> StaticBody3D:
 	var body := _box(room_root, label, pos, size, tint)
 	body.set_meta("interact_id", id)
 	body.set_meta("display_name", label)
+	return body
 
 func _material(color: Color) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
@@ -724,6 +809,16 @@ func _add_light(pos: Vector3, tint: Color, energy: float, distance: float) -> vo
 	light.omni_range = distance
 	light.shadow_enabled = false
 	room_root.add_child(light)
+	flicker_lights.append(light)
+	light.set_meta("base_energy", energy)
+	light.set_meta("phase", randf_range(0.0, TAU))
+
+func _update_lanterns() -> void:
+	for light in flicker_lights:
+		if is_instance_valid(light):
+			var base: float = light.get_meta("base_energy", 0.25)
+			var phase: float = light.get_meta("phase", 0.0)
+			light.light_energy = base * (0.88 + 0.12 * sin(Time.get_ticks_msec() * 0.004 + phase))
 
 func _create_paper_figure(pos: Vector3) -> void:
 	var body := _box(room_root, "纸人", pos + Vector3(0, 0.72, 0), Vector3(0.34, 1.35, 0.19), Color("d0b997"), false)
@@ -758,6 +853,7 @@ func interact_target() -> void:
 	match id:
 		"table":
 			if not key_found:
+				play_sfx("pickup")
 				key_found = true
 				_remove_item_visual("brass_key")
 				_add_item("brass_key")
@@ -767,11 +863,36 @@ func interact_target() -> void:
 			else:
 				_show_message("香灰被拨成了三个字：林素娥。")
 		"statue":
-			statue_read = true
-			_add_note("门神脚边的纸条：先叫她的名字，再叩三下。")
-			_show_message("门神的眼睛被涂黑。它脚边压着一张纸条。")
+			if not statue_read:
+				statue_read = true
+				_add_note("门神脚边的纸条：先叫她的名字，再叩三下。")
+				_set_objective("找出母亲的姓名，再回前厅对门神念出她的名字。")
+				play_sfx("paper")
+				_show_message("门神的眼睛被涂黑。纸条写着：先叫她的名字，再叩三下。")
+			elif not mirror_read:
+				_show_message("纸条上的名字被水渍遮住了。先去厢房查镜子。")
+			elif not guardian_called:
+				guardian_called = true
+				guardian_knocks = 0
+				_set_objective("你已叫出林素娥的名字。对门神像按 F 叩三下。")
+				play_sfx("knock")
+				_show_message("“林素娥。”像后传来一声很轻的应答。")
+			elif not guardian_awake:
+				guardian_knocks += 1
+				play_sfx("knock")
+				if guardian_knocks >= 3:
+					guardian_awake = true
+					_set_objective("门神已应。回正殿，用母亲的红线系住供碗，再按长幼献名。")
+					_add_note("念出林素娥的名字后，门神应了三声。")
+					_show_message("第一声、第二声、第三声。门神像背后传来木门打开的声音。")
+				else:
+					_set_objective("对门神像叩门：还差 %d 下。" % (3 - guardian_knocks))
+					_show_message("叩。祠堂深处有东西应了一声。")
+			else:
+				_show_message("门神像的眼睛仍是黑的，却像在看着你。")
 		"side_door":
 			if armed_item_id == "brass_key":
+				play_sfx("door")
 				armed_item_id = ""
 				_build_room("旧厢房")
 				player.position = Vector3(0, 0.1, 3.15)
@@ -782,12 +903,17 @@ func interact_target() -> void:
 			else:
 				_show_message("偏门锁住了。门后传来三下轻轻的敲击。")
 		"shrine_door":
-			_build_room("正殿")
-			player.position = Vector3(0, 0.1, 3.15)
-			_save_game()
-			_show_message("正殿的红布无风自动。最末一格牌位空着。")
+			if not thread_found:
+				_show_message("门缝里垂下一截红线。厢房里或许有能打开它的东西。")
+			else:
+				play_sfx("door")
+				_build_room("正殿")
+				player.position = Vector3(0, 0.1, 3.15)
+				_save_game()
+				_show_message("正殿的红布无风自动。最末一格牌位空着。")
 		"bed":
 			if not thread_found:
+				play_sfx("pickup")
 				thread_found = true
 				_remove_item_visual("red_thread")
 				_add_item("red_thread")
@@ -804,6 +930,7 @@ func interact_target() -> void:
 			else: _show_message("红布后像有人在呼吸。先去找找母亲留下的家书。")
 		"altar":
 			if not letter_found:
+				play_sfx("paper")
 				letter_found = true
 				_remove_item_visual("family_letter")
 				_add_item("family_letter")
@@ -812,12 +939,39 @@ func interact_target() -> void:
 				_show_message("牌位后夹着一封家书：阿娘生于……冬月初三。")
 			else: _show_message("牌位上的名字是林素娥。")
 		"bowl":
-			if thread_found and mirror_read and letter_found:
-				ending = true
-				_set_objective("天快亮了。")
-				_show_message("你轻声念出她的名字，按长幼摆好三炷香，叩门三次。门开了。", 12.0)
-				_show_ending()
-			else: _show_message("三只供碗微微颤动。还缺一段记忆，才能知道该把谁的名字说给门听。")
+			var bowl_index: int = int(target.get_meta("bowl_index", -1))
+			if not (thread_found and mirror_read and letter_found and statue_read and guardian_awake):
+				_show_message("供碗微微颤动。名字与门神都还没有应答。")
+			elif not ritual_tied:
+				if armed_item_id == "red_thread":
+					ritual_tied = true
+					armed_item_id = ""
+					_add_note("用母亲的红线系住三只供碗，供桌终于安静下来。")
+					_set_objective("按长幼献名：长女在左，次子在右，幼女居中。")
+					play_sfx("paper")
+					_show_message("红线绕过三只供碗，像是把三个人重新系在了一起。")
+				else:
+					_show_message("三只供碗之间留着线槽。先在物品栏拿出母亲的红线。")
+			elif not ending:
+				var expected := [0, 2, 1]
+				if bowl_index == expected[ritual_step]:
+					ritual_step += 1
+					play_sfx("knock")
+					if ritual_step >= expected.size():
+						ending = true
+						_set_objective("天快亮了。")
+						play_sfx("ritual")
+						_show_message("你依长幼献上三个名字。门内有人轻声说：回家吧。", 12.0)
+						_show_ending()
+					else:
+						_save_game()
+						var names := ["长女春兰", "幼女素娥", "次子明远"]
+						_show_message("你献上%s。红线轻轻绷紧。" % names[bowl_index])
+				else:
+					ritual_step = 0
+					play_sfx("wrong")
+					_set_objective("次序不对，红线松开了。重新按长幼献名：长女左、次子右、幼女中。")
+					_show_message("供碗齐齐震了一下。名字次序错了，得重新开始。")
 		"return_hall":
 			_build_room("前厅")
 			player.position = Vector3(4.8, 0.1, 2.8)
@@ -843,14 +997,22 @@ func _show_message(value: String, seconds := 4.5) -> void:
 
 func _show_ending() -> void:
 	_save_game()
+	if is_instance_valid(ending_layer): ending_layer.queue_free()
+	playing = false
+	modal_open = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	ending_layer = Control.new()
+	ending_layer.name = "EndingOverlay"
+	ending_layer.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hud_layer.add_child(ending_layer)
 	var shade := ColorRect.new()
 	shade.name = "EndingShade"
 	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.color = Color(0.015, 0.012, 0.01, 0.87)
-	hud_layer.add_child(shade)
+	ending_layer.add_child(shade)
 	var center := CenterContainer.new()
 	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	hud_layer.add_child(center)
+	ending_layer.add_child(center)
 	var stack := VBoxContainer.new()
 	center.add_child(stack)
 	var title := _label("门开了，天快亮了。", Vector2.ZERO, 34, Color("e1cba2"))
