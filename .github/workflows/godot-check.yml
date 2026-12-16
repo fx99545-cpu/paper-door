@@ -1,0 +1,20 @@
+name: Godot project checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  headless-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot 4.8
+        uses: chickensoft-games/setup-godot@v2
+        with:
+          version: 4.8.0
+          use-dotnet: false
+      - name: Import and parse project
+        run: godot --headless --editor --path . --quit
+      - name: Launch main scene
+        run: godot --headless --path . --quit-after 15
