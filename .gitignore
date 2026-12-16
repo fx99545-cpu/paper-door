@@ -1,25 +1,26 @@
-# Godot 4.2+ specific ignores
-~*.dll
-
-# Godot 4+ specific ignores
+# Godot editor cache and imported files
 .godot/
-.nomedia
-
-# Godot-specific ignores
 .import/
+.mono/
+.nomedia
 export.cfg
 export_credentials.cfg
-*.tmp
-
-# Imported translations (automatically generated from CSV files)
 *.translation
-
-# Mono-specific ignores
-.mono/
 data_*/
 mono_crash.*.json
 
-# Export outputs
+# Local export presets may contain machine-specific template paths.
+export_presets.cfg
+
+# Builds and temporary logs
+build/
 *.exe
-# Uncomment if your project does not version PCK files as runtime dependencies.
-# *.pck
+*.pck
+*.log
+*.tmp
+~*.dll
+
+# Windows/macOS noise
+Thumbs.db
+Desktop.ini
+.DS_Store
